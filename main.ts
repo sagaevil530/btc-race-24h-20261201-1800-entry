@@ -23,7 +23,10 @@
 //     last 4 hours of the window) it buys with all cash and holds to the
 //     flatten. A race entry with zero trades takes no prize even at $0 PnL,
 //     so this buys eligibility; it never fires on a window where the bot
-//     already traded, and it uses the same exits as a normal entry.
+//     already traded, and it uses the same exits as a normal entry. On a
+//     strongly down day (4h return under -100 bps) the fallback waits until
+//     bar 1,380, so the forced buy has at most one hour to bleed instead of
+//     four — the trailing stop still caps the loss.
 //   - Every order caps its slippage at 100 bps from the latest close, so a
 //     fill into a liquidity gap is refused and retried next bar instead of
 //     filled for almost nothing.
@@ -52,6 +55,10 @@ const EMA_SLOW = 180;
 const MAX_SLIPPAGE_BPS = 100;
 /** Guardrail trade: first buy at the latest by this many bars seen. */
 const FALLBACK_BAR = 1200;
+/** On a strongly down day (4h return under this, in bps) the fallback waits. */
+const FALLBACK_DOWN_BPS = -100;
+/** Latest fallback bar on a down day: at most one hour before the flatten. */
+const FALLBACK_LATE_BAR = 1380;
 
 // --- series state (built bar by bar, in order) ---------------------------
 const closes: number[] = [];
@@ -120,7 +127,9 @@ await runBars({
     const uptrend =
       emaFast !== null && emaSlow !== null && emaFast > emaSlow && close > emaSlow;
     const enter = mom !== null && mom > ENTER_BPS && uptrend;
-    const fallback = !traded && barsSeen >= FALLBACK_BAR;
+    const downDay = mom !== null && mom < FALLBACK_DOWN_BPS;
+    const fallbackDue = barsSeen >= (downDay ? FALLBACK_LATE_BAR : FALLBACK_BAR);
+    const fallback = !traded && fallbackDue;
     if (!buyPending && (enter || fallback)) {
       const room = state.weightRoom(SYMBOL);
       const size = state.cash < room ? state.cash : room;
